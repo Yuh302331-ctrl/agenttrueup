@@ -15,6 +15,7 @@ import pytest
 
 from agenttrueup import stores
 from agenttrueup.journal_source import (
+    JournalSet,
     JournalSource,
     discover_journals,
     reconcile_claims,
@@ -212,6 +213,30 @@ def test_discover_accepts_explicit_root_and_db(tmp_path):
     assert len(js.sources) == 1
     js2 = discover_journals([], extra_paths=[str(tmp_path / ".whodunit" / "journal.db")])
     assert len(js2.sources) == 1
+
+
+def test_discover_accepts_explicit_state_directory(tmp_path):
+    db = build_journal(tmp_path, [])
+    journals = discover_journals([], extra_paths=[str(db.parent)])
+    assert len(journals.sources) == 1
+    assert journals.sources[0].root == str(tmp_path)
+
+
+def test_nested_project_uses_nearest_journal_regardless_of_discovery_order(tmp_path):
+    inner = tmp_path / "subproject"
+    outer_db = build_journal(tmp_path, [])
+    inner_db = build_journal(inner, [])
+    outer = JournalSource(str(tmp_path), str(outer_db))
+    nearest = JournalSource(str(inner), str(inner_db))
+    assert JournalSet(sources=[outer, nearest]).for_abs_path(str(inner / "notes.txt")) is nearest
+
+
+def test_journal_uri_preserves_literal_percent_escapes(tmp_path):
+    project = tmp_path / "notes%23question%3f中文"
+    db = build_journal(project, [(T_BEFORE, "notes.txt", "modified", "codex", "high")])
+    source = JournalSource(str(project), str(db))
+    source.check()
+    assert len(source.events_for("notes.txt")) == 1
 
 
 def test_discover_unknown_schema_reports_problem(tmp_path):

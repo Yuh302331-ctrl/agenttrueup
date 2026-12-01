@@ -91,6 +91,10 @@ All notable changes to agenttrueup.
 ## Unreleased
 
 ### Fixed
+- Prefer the nearest watched root when nested projects have their own journals.
+- Accept an explicit `.whodunit` directory as documented by `--journal`.
+- Encode SQLite file URIs with `Path.as_uri()` so literal percent escapes,
+  spaces and Unicode in directory names resolve to the correct database.
 - Match redhand events from the session start through the claim's polling grace
   period. Check disk when journal evidence is unavailable. Report confirmed
   deletions followed by recreation as residue.
