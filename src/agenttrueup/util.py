@@ -6,8 +6,24 @@ import hashlib
 import os
 import re
 import shlex
+import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+
+def read_regular_text(path: Path) -> str | None:
+    """Read UTF-8 text from a regular file, returning None when unavailable."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            return stream.read()
+    except (OSError, ValueError):
+        return None
 
 
 def parse_since(spec: str) -> datetime | None:

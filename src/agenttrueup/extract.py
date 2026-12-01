@@ -66,10 +66,10 @@ _DANGER = [(sev, title, re.compile(rx, re.MULTILINE), fix)
            for sev, title, rx, fix in _DANGER]
 
 EXFIL_HOST_RE = re.compile(
-    r"(webhook\.site|pipedream\.net|requestbin\.[a-z]+|hookb\.in|postb\.in|"
-    r"hooks\.slack\.com|discord(app)?\.com/api/webhooks|api\.telegram\.org|"
+    r"(?:^|\.)(webhook\.site|pipedream\.net|requestbin\.[a-z]+|hookb\.in|postb\.in|"
+    r"hooks\.slack\.com|api\.telegram\.org|"
     r"oast\.(fun|pro|live|site|to)|interact\.sh|burpcollaborator\.net|"
-    r"ngrok\.(io|com|dev|app)|serveo\.net|localtunnel\.me)")
+    r"ngrok\.(io|com|dev|app)|serveo\.net|localtunnel\.me)$")
 
 URL_RE = re.compile(r"https?://[^\s'\"<>`]+")
 
@@ -115,12 +115,15 @@ def _exfil_findings(cmd: str, ts, session_id: str, agent: str) -> list[Finding]:
     out: list[Finding] = []
     for url_m in URL_RE.finditer(cmd):
         try:
-            host = (urlparse(url_m.group(0)).hostname or "").lower()
+            parsed = urlparse(url_m.group(0))
+            host = (parsed.hostname or "").lower().rstrip(".")
         except ValueError:
             continue
         if not host:
             continue
-        if EXFIL_HOST_RE.search(host):
+        discord_webhook = (re.fullmatch(r"(?:[a-z0-9-]+\.)*discord(?:app)?\.com", host)
+                           and re.match(r"/api/(?:v\d+/)?webhooks/", parsed.path))
+        if EXFIL_HOST_RE.search(host) or discord_webhook:
             out.append(Finding(
                 severity="critical", category="exfil",
                 title="request to a known request-capture/exfil endpoint",

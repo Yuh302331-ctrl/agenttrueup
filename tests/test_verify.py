@@ -1,6 +1,8 @@
 import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -80,6 +82,26 @@ def test_git_status_preserves_unicode_spaces_and_renames(git_repo):
     session.events = [Event("file_write", path=str(git_repo / filename))]
     findings = residue_findings(session)
     assert any(filename in finding.detail and "uncommitted" in finding.title for finding in findings)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX named pipes")
+def test_artifact_verification_does_not_wait_for_fifo_writer(tmp_path):
+    pipe = tmp_path / "notes.txt"
+    os.mkfifo(pipe)
+    code = """
+import sys
+from agenttrueup.models import Claim, Session
+from agenttrueup.verify import verify_claims
+session = Session(agent='test', session_id='fifo', source_file='test', project=sys.argv[1])
+session.artifacts = [{'path': sys.argv[2], 'after': 'text'}]
+claim = Claim(kind='created', subject=sys.argv[2], via='tool', session_id='fifo', agent='test')
+verify_claims(session, [claim])
+assert claim.status == 'ok'
+"""
+    result = subprocess.run([sys.executable, "-c", code, str(tmp_path), str(pipe)],
+                            capture_output=True, text=True, timeout=5,
+                            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
+    assert result.returncode == 0, result.stderr
 
 
 def test_created_missing_claim_fails(tmp_path, monkeypatch):

@@ -96,6 +96,10 @@ All notable changes to agenttrueup.
   planned and conditional statements.
 
 ### Fixed
+- Read artifact and manifest text through a checked regular-file descriptor so
+  named pipes cannot block audits while waiting for a writer.
+- Match known collection hosts at domain boundaries and recognize Discord
+  webhook paths separately from hostnames.
 - Preserve Unicode filenames, spaces and rename destinations when reading
   Git's NUL-delimited status output. Resolve explicit tool paths with spaces.
 - Treat dangling symlinks as existing directory entries during file checks.

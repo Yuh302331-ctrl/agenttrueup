@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from .models import Claim, Finding, Session
-from .util import resolve_path
+from .util import read_regular_text, resolve_path
 
 SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "dist",
              "build", ".next", ".tox", ".mypy_cache", ".pytest_cache"}
@@ -109,9 +109,8 @@ def find_manifests(project: str | None, *,
 
 def manifest_contains(manifest: Path, package: str) -> bool:
     pkg_l = package.lower()
-    try:
-        text = manifest.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    text = read_regular_text(manifest)
+    if text is None:
         return False
     if manifest.name == "package.json":
         try:
@@ -251,10 +250,7 @@ def verify_claims(session: Session, claims: list[Claim], *,
                    or artifact_by_path.get(os.path.normcase(str(p))))
             if art is not None and (isinstance(art.get("after"), str)
                                     or isinstance(art.get("must_contain"), str)):
-                try:
-                    current = p.read_text(encoding="utf-8", errors="replace")
-                except (OSError, ValueError):
-                    current = None
+                current = read_regular_text(p)
                 if current is not None:
                     after = art.get("after")
                     if isinstance(after, str):
@@ -405,9 +401,12 @@ def settings_leak_findings(claude_root: Path | None,
     for p in candidates:
         if not p.is_file():
             continue
+        text = read_regular_text(p)
+        if text is None:
+            continue
         try:
-            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        except (ValueError, OSError):
+            data = json.loads(text)
+        except ValueError:
             continue
         flat: list[str] = []
 
