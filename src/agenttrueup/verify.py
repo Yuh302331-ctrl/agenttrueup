@@ -8,7 +8,6 @@ import os
 import re
 import shutil
 import subprocess
-from functools import lru_cache
 from pathlib import Path
 
 from .models import Claim, Finding, Session
@@ -60,8 +59,7 @@ def _git_porcelain(project: str) -> dict[str, str]:
     return out
 
 
-@lru_cache(maxsize=256)
-def _find_manifests_cached(project: str) -> tuple[Path, ...]:
+def _find_manifests(project: str) -> tuple[Path, ...]:
     root = Path(project)
     if not root.is_dir():
         return ()
@@ -88,15 +86,20 @@ def _find_manifests_cached(project: str) -> tuple[Path, ...]:
     return tuple(out[:MAX_MANIFESTS])
 
 
-def find_manifests(project: str | None) -> list[Path]:
-    """Manifests near a project root (cached per project within a scan)."""
+def find_manifests(project: str | None, *,
+                   cache: dict[str, tuple[Path, ...]] | None = None) -> list[Path]:
+    """Manifests near a project root, optionally sharing a scan-local cache."""
     if not project:
         return []
     try:
         key = str(Path(project).resolve())
     except OSError:
         key = str(project)
-    return list(_find_manifests_cached(key))
+    if cache is None:
+        return list(_find_manifests(key))
+    if key not in cache:
+        cache[key] = _find_manifests(key)
+    return list(cache[key])
 
 
 def manifest_contains(manifest: Path, package: str) -> bool:
@@ -178,8 +181,10 @@ def _is_ephemeral(p: Path | None) -> bool:
     return any(marker in s for marker in TEMP_PATH_MARKERS)
 
 
-def verify_claims(session: Session, claims: list[Claim]) -> list[Finding]:
+def verify_claims(session: Session, claims: list[Claim], *,
+                  manifest_cache: dict[str, tuple[Path, ...]] | None = None) -> list[Finding]:
     findings: list[Finding] = []
+    manifest_cache = {} if manifest_cache is None else manifest_cache
     from .util import parse_ts
     started = parse_ts(session.started)
 
@@ -290,7 +295,7 @@ def verify_claims(session: Session, claims: list[Claim]) -> list[Finding]:
             if not pkg:
                 pkg = eco
                 eco = ""
-            manifests = find_manifests(session.project)
+            manifests = find_manifests(session.project, cache=manifest_cache)
             if not manifests:
                 c.status = "unverifiable"
                 c.detail = "no dependency manifest found near the session project"

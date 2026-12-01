@@ -182,6 +182,7 @@ def scan(paths: list[str] | None = None, agents: list[str] | None = None,
         for problem in journalset.problems:
             warnings.append(f"redhand journal: {problem}")
 
+    manifest_cache: dict[str, tuple[Path, ...]] = {}
     for s in sessions:
         if s.project:
             projects.append(s.project)
@@ -193,7 +194,8 @@ def scan(paths: list[str] | None = None, agents: list[str] | None = None,
                 reconcile_claims(s, cl, findings, js_for_session)
         # Check disk for claims the journal did not resolve. Running both checks
         # can produce a failure for a confirmed deletion followed by recreation.
-        findings.extend(verify_claims(s, [c for c in cl if c.status == "unverifiable"]))
+        findings.extend(verify_claims(s, [c for c in cl if c.status == "unverifiable"],
+                                      manifest_cache=manifest_cache))
         findings.extend(extract.security_findings_for_session(s))
         findings.extend(residue_findings(s))
     if include_local_settings:

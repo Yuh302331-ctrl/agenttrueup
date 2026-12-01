@@ -91,6 +91,12 @@ All notable changes to agenttrueup.
 ## Unreleased
 
 ### Fixed
+- Scope dependency-manifest caching to one scan so a persistent MCP server
+  discovers manifests created between requests.
+- Return parse, request and parameter errors for malformed MCP input while
+  keeping the stdio server available for later requests.
+- Validate scan argument types before starting filesystem discovery and keep
+  notifications free of responses, including unknown tools.
 - Prefer the nearest watched root when nested projects have their own journals.
 - Accept an explicit `.whodunit` directory as documented by `--journal`.
 - Encode SQLite file URIs with `Path.as_uri()` so literal percent escapes,
