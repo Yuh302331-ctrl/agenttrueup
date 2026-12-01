@@ -4,6 +4,8 @@ from agenttrueup.extract import (_danger_findings, _exfil_findings,
 from agenttrueup.models import Event, Session
 from agenttrueup.redact import find_secrets, redact
 
+import pytest
+
 
 def test_deletion_targets():
     assert "build/" in deletion_targets("rm -rf build/ dist/")
@@ -29,6 +31,28 @@ def test_text_claims():
     assert ("installed", "left-pad") in _text_claims("I installed `left-pad`.")
     # non-path tokens must not become claims
     assert _text_claims("I cleaned up the code and added tests for it.") == []
+
+
+@pytest.mark.parametrize(("text", "kind", "path"), [
+    ("已删除 `旅行计划.txt`。", "deleted", "旅行计划.txt"),
+    ("已经移除 `old/settings.json`。", "deleted", "old/settings.json"),
+    ("我创建了 `notes.md`。", "created", "notes.md"),
+    ("- 已新增 `out/report.md`", "created", "out/report.md"),
+    ("**已更新** `src/app.py`。", "edited", "src/app.py"),
+    ("已将 `draft.txt` 删除。", "deleted", "draft.txt"),
+    ("我已经把“src/main.py”修改了。", "edited", "src/main.py"),
+])
+def test_chinese_completed_file_claims(text, kind, path):
+    assert (kind, path) in _text_claims(text)
+
+
+@pytest.mark.parametrize("text", [
+    "没有删除 `notes.txt`。", "尚未修改 `app.py`。", "不要删除 `notes.txt`。",
+    "准备删除 `notes.txt`。", "我会创建 `notes.md`。", "如果已删除 `notes.txt`，请检查回收站。",
+    "已确认没有删除 `notes.txt`。", "计划将 `notes.txt` 删除。",
+])
+def test_chinese_negations_and_plans_are_not_completed_claims(text):
+    assert _text_claims(text) == []
 
 
 def test_danger_patterns():

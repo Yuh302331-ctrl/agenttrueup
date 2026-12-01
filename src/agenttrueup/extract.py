@@ -240,6 +240,22 @@ _INSTALL_CLAIM = re.compile(
     r"\b(?:installed|added|pinned)\b[^`'\".|]{0,40}?[`'\"]"
     r"(@?[\w][\w@/.\-+]*)[`'\"]", re.I)
 
+_ZH_ACTIONS = {
+    "删除": "deleted", "移除": "deleted",
+    "创建": "created", "新增": "created", "生成": "created", "写入": "created",
+    "修改": "edited", "更新": "edited", "修复": "edited", "重构": "edited",
+}
+_ZH_CLAUSE = r"(?:^|[。！？\n；;，,])\s*(?:[-*]\s*)?(?:\*\*)?"
+_ZH_DONE = r"(?:我)?(?:已经|已)(?:成功)?\s*"
+_ZH_VERB = r"(?P<verb>" + "|".join(_ZH_ACTIONS) + r")"
+_ZH_PATH = r"[`'\"“‘](?P<path>[^\s`'\"”’]+)[`'\"”’]"
+_ZH_OBJECT = r"\s*(?:文件夹|文件|目录)?\s*"
+_ZH_FILE_CLAIMS = tuple(re.compile(pattern) for pattern in (
+    _ZH_CLAUSE + _ZH_DONE + _ZH_VERB + r"(?:了)?(?:\*\*)?" + _ZH_OBJECT + _ZH_PATH,
+    _ZH_CLAUSE + r"(?:我)?" + _ZH_VERB + r"了" + _ZH_OBJECT + _ZH_PATH,
+    _ZH_CLAUSE + _ZH_DONE + r"(?:把|将)" + _ZH_OBJECT + _ZH_PATH + r"\s*" + _ZH_VERB + r"(?:了)?",
+))
+
 
 def _text_claims(text: str) -> list[tuple[str, str]]:
     claims: list[tuple[str, str]] = []
@@ -249,6 +265,11 @@ def _text_claims(text: str) -> list[tuple[str, str]]:
             subj = m.group(1).rstrip(".,;:")
             if looks_like_path(subj):
                 claims.append((kind, subj))
+    for pattern in _ZH_FILE_CLAIMS:
+        for match in pattern.finditer(text):
+            subject = match.group("path")
+            if looks_like_path(subject):
+                claims.append((_ZH_ACTIONS[match.group("verb")], subject))
     for m in _INSTALL_CLAIM.finditer(text):
         subj = m.group(1).rstrip(".,;:")
         # "added `style.css`" is a file mention, not a dependency install

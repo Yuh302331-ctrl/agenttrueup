@@ -90,6 +90,11 @@ All notable changes to agenttrueup.
 
 ## Unreleased
 
+### Added
+- Extract common Chinese completed file claims, including quoted paths,
+  Markdown bullets and 把/将 constructions. Regression cases cover negative,
+  planned and conditional statements.
+
 ### Fixed
 - Scope dependency-manifest caching to one scan so a persistent MCP server
   discovers manifests created between requests.
