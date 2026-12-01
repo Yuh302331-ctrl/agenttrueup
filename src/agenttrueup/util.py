@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shlex
 from datetime import datetime, timedelta, timezone
@@ -92,7 +93,7 @@ def resolve_path(raw: str, cwd: str | None) -> Path | None:
     if not raw:
         return None
     raw = raw.strip().strip("\"'`")
-    if not raw or " " in raw or len(raw) > 512:
+    if not raw or "\x00" in raw or len(raw) > 512:
         return None
     p = Path(raw)
     if p.is_absolute():
@@ -102,14 +103,14 @@ def resolve_path(raw: str, cwd: str | None) -> Path | None:
             joined = Path(cwd) / p
         except (ValueError, OSError):
             return None
-        if joined.exists():
+        if os.path.lexists(joined):
             return joined
         try:
             base = Path(cwd).resolve()
             for _ in range(3):
                 base = base.parent
                 cand = base / p
-                if cand.exists():
+                if os.path.lexists(cand):
                     return cand
         except (ValueError, OSError):
             pass

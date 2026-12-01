@@ -96,6 +96,11 @@ All notable changes to agenttrueup.
   planned and conditional statements.
 
 ### Fixed
+- Preserve Unicode filenames, spaces and rename destinations when reading
+  Git's NUL-delimited status output. Resolve explicit tool paths with spaces.
+- Treat dangling symlinks as existing directory entries during file checks.
+- Exclude common English negations, future statements and conditions from
+  text completion claims.
 - Scope dependency-manifest caching to one scan so a persistent MCP server
   discovers manifests created between requests.
 - Return parse, request and parameter errors for malformed MCP input while

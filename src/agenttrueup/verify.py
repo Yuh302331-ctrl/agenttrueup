@@ -46,16 +46,21 @@ def _git_porcelain(project: str) -> dict[str, str]:
         return {}
     try:
         proc = subprocess.run(
-            ["git", "-C", project, "status", "--porcelain=v1", "-uall"],
-            capture_output=True, text=True, timeout=15, errors="replace")
+            ["git", "-C", project, "status", "--porcelain=v1", "-z", "-uall"],
+            capture_output=True, text=True, encoding="utf-8", timeout=15, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return {}
     if proc.returncode != 0:
         return {}
     out: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        if len(line) >= 4:
-            out[line[3:].strip().strip('"')] = line[:2]
+    records = iter(proc.stdout.split("\x00"))
+    for record in records:
+        if len(record) < 4:
+            continue
+        status = record[:2]
+        out[record[3:]] = status
+        if "R" in status or "C" in status:
+            next(records, None)  # rename/copy source follows the destination
     return out
 
 
@@ -204,7 +209,7 @@ def verify_claims(session: Session, claims: list[Claim], *,
                 c.detail = "path could not be resolved"
                 continue
             ephemeral = _is_ephemeral(p)
-            if p.exists():
+            if os.path.lexists(p):
                 c.status = "failed"
                 c.detail = (f"claimed deleted but still exists: {p}"
                             + (" (temporary path — usually harmless)" if ephemeral else ""))
@@ -225,7 +230,7 @@ def verify_claims(session: Session, claims: list[Claim], *,
                 c.status = "unverifiable"
                 c.detail = "path could not be resolved"
                 continue
-            if not p.exists():
+            if not os.path.lexists(p):
                 if _is_ephemeral(p):
                     c.status = "ok"
                     c.detail = "temporary/scratch path, expected to disappear"
@@ -343,12 +348,12 @@ def residue_findings(session: Session) -> list[Finding]:
     missing: list[str] = []
     for w in written:
         p = resolve_path(w, project)
-        if p is None or not p.exists():
+        if p is None or not os.path.lexists(p):
             missing.append(w)
             continue
         if porcelain:
             try:
-                rel = str(p.relative_to(Path(project))).replace("\\", "/")
+                rel = Path(os.path.abspath(p)).relative_to(Path(os.path.abspath(project))).as_posix()
             except ValueError:
                 rel = str(p)
             st = porcelain.get(rel)

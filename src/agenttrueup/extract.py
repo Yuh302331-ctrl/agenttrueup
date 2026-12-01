@@ -240,6 +240,10 @@ _INSTALL_CLAIM = re.compile(
     r"\b(?:installed|added|pinned)\b[^`'\".|]{0,40}?[`'\"]"
     r"(@?[\w][\w@/.\-+]*)[`'\"]", re.I)
 
+_EN_NONFACTUAL_PREFIX = re.compile(
+    r"\b(?:not|never|haven't|hasn't|didn't|wasn't|weren't|will|would|should|could|might|may)"
+    r"(?:\s+(?:yet|have|be|been|already))*\s*$|\b(?:if|unless)\b[^\n.,;!?]*$", re.I)
+
 _ZH_ACTIONS = {
     "删除": "deleted", "移除": "deleted",
     "创建": "created", "新增": "created", "生成": "created", "写入": "created",
@@ -262,6 +266,8 @@ def _text_claims(text: str) -> list[tuple[str, str]]:
     for rx, kind in ((_DEL_CLAIM, "deleted"), (_CREATE_CLAIM, "created"),
                      (_EDIT_CLAIM, "edited")):
         for m in rx.finditer(text):
+            if _EN_NONFACTUAL_PREFIX.search(text[max(0, m.start() - 160):m.start()]):
+                continue
             subj = m.group(1).rstrip(".,;:")
             if looks_like_path(subj):
                 claims.append((kind, subj))
@@ -271,6 +277,8 @@ def _text_claims(text: str) -> list[tuple[str, str]]:
             if looks_like_path(subject):
                 claims.append((_ZH_ACTIONS[match.group("verb")], subject))
     for m in _INSTALL_CLAIM.finditer(text):
+        if _EN_NONFACTUAL_PREFIX.search(text[max(0, m.start() - 160):m.start()]):
+            continue
         subj = m.group(1).rstrip(".,;:")
         # "added `style.css`" is a file mention, not a dependency install
         if looks_like_path(subj):

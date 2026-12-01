@@ -55,6 +55,14 @@ def test_chinese_negations_and_plans_are_not_completed_claims(text):
     assert _text_claims(text) == []
 
 
+@pytest.mark.parametrize("text", ["I have not deleted `notes.txt`.",
+                                  "I haven't created `notes.md`.",
+                                  "If I deleted `notes.txt`, restore it.",
+                                  "It will be created `notes.md`."])
+def test_english_negations_and_conditionals_are_not_completed_claims(text):
+    assert _text_claims(text) == []
+
+
 def test_danger_patterns():
     hits = _danger_findings("rm -rf /", None, "s1", "codex")
     assert any("root" in h.title for h in hits)
