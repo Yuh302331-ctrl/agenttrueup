@@ -90,10 +90,10 @@ def fingerprint(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:12]
 
 
-def split_command(cmd: str) -> list[str]:
+def split_command(cmd: str, *, posix: bool = True) -> list[str]:
     """Split a shell command into tokens, tolerating broken quoting."""
     try:
-        return shlex.split(cmd, posix=True)
+        return shlex.split(cmd, posix=posix)
     except ValueError:
         return cmd.split()
 

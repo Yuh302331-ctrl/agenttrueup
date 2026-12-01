@@ -14,6 +14,7 @@ import sys
 
 from . import __version__
 from .models import sev_at_least
+from .redact import redact_data
 from .scan import scan as run_scan
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -98,14 +99,14 @@ def _tool_scan(args: dict) -> tuple[str, bool]:
     fail_on = str(args.get("fail_on") or "never").lower()
     bad = fail_on != "never" and any(
         sev_at_least(f.severity, fail_on) for f in res.findings)
-    return json.dumps(doc, ensure_ascii=False, indent=2), bool(bad)
+    return json.dumps(redact_data(doc), ensure_ascii=False, indent=2), bool(bad)
 
 
 def _tool_doctor(_args: dict) -> tuple[str, bool]:
     from .stores import candidate_stores
     doc = {"version": __version__,
            "stores": [s.to_dict() for s in candidate_stores()]}
-    return json.dumps(doc, ensure_ascii=False, indent=2), False
+    return json.dumps(redact_data(doc), ensure_ascii=False, indent=2), False
 
 
 def _error(rid, code: int, message: str) -> dict:

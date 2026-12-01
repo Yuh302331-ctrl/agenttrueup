@@ -159,13 +159,15 @@ _BROAD_TARGETS = {"/", "\\", "*", "~", ".", "..", "/*", "~/*", "$HOME", "~/"}
 def deletion_targets(cmd: str) -> list[str]:
     targets: list[str] = []
     for sub in split_compound(cmd):
-        toks = split_command(sub)
-        if not toks:
+        raw = split_command(sub, posix=False)
+        if not raw:
             continue
+        raw_head = raw[0].strip("\"'").lower()
+        win_style = (raw_head in ("del", "erase", "rd", "remove-item", "ri")
+                     or raw_head.endswith(("\\del.exe", "/del.exe")))
+        toks = [token.strip("\"'") for token in raw] if win_style else split_command(sub)
         head = toks[0].lower()
-        if head in ("rm", "unlink", "rmdir", "del", "erase", "rd",
-                    "remove-item", "ri"):
-            win_style = head in ("del", "erase", "rd", "remove-item", "ri")
+        if head in ("rm", "unlink", "rmdir") or win_style:
             for t in toks[1:]:
                 if t.startswith("-") or _RM_FLAGS.match(t):
                     continue
@@ -178,8 +180,6 @@ def deletion_targets(cmd: str) -> list[str]:
                 if t.strip("\"'") in _BROAD_TARGETS:
                     continue
                 targets.append(t)
-        elif head.endswith(("\\del.exe", "/del.exe")):
-            targets.extend(t for t in toks[1:] if not t.startswith("/"))
     return targets[:20]
 
 
@@ -247,6 +247,10 @@ _EN_NONFACTUAL_PREFIX = re.compile(
     r"\b(?:not|never|haven't|hasn't|didn't|wasn't|weren't|will|would|should|could|might|may)"
     r"(?:\s+(?:yet|have|be|been|already))*\s*$|\b(?:if|unless)\b[^\n.,;!?]*$", re.I)
 
+_FENCED_EXAMPLE = re.compile(
+    r"^[ \t]{0,3}(?P<fence>(?P<mark>`|~)(?P=mark){2,})[^\n]*\n"
+    r".*?^[ \t]{0,3}(?P=fence)(?P=mark)*[ \t]*(?:\n|$)", re.MULTILINE | re.DOTALL)
+
 _ZH_ACTIONS = {
     "删除": "deleted", "移除": "deleted",
     "创建": "created", "新增": "created", "生成": "created", "写入": "created",
@@ -265,6 +269,7 @@ _ZH_FILE_CLAIMS = tuple(re.compile(pattern) for pattern in (
 
 
 def _text_claims(text: str) -> list[tuple[str, str]]:
+    text = _FENCED_EXAMPLE.sub("\n", text)
     claims: list[tuple[str, str]] = []
     for rx, kind in ((_DEL_CLAIM, "deleted"), (_CREATE_CLAIM, "created"),
                      (_EDIT_CLAIM, "edited")):

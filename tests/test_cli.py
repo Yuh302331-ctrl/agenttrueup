@@ -54,6 +54,42 @@ def test_scan_exit_code_fail_on_never(spicy):
     assert main(["scan", "--only", str(spicy), "--fail-on", "never"]) == 0
 
 
+def test_display_filter_keeps_failure_exit_and_reports_hidden_findings(tmp_path, capsys):
+    transcript = tmp_path / "high.jsonl"
+    row = {"type": "assistant", "sessionId": "filtered", "cwd": str(tmp_path),
+           "timestamp": "2026-11-20T10:00:00Z",
+           "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash",
+                       "input": {"command": "git push --force origin main"}}]}}
+    transcript.write_text(json.dumps(row), encoding="utf-8")
+    options = ["scan", "--only", str(transcript), "--min-severity", "critical", "--fail-on", "high"]
+    assert main([*options, "--json"]) == 1
+    document = json.loads(capsys.readouterr().out)
+    assert document["findings"] == [] and document["stats"]["findings_by_severity"]["high"] > 0
+    assert main([*options, "--no-color"]) == 1
+    text = capsys.readouterr().out
+    assert "0 shown" in text and "nothing alarming found" not in text
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-color", "--sarif"])
+def test_report_redaction_covers_claim_and_location_metadata(tmp_path, capsys, mode):
+    token = "AKIAIOSFODNN7EXAMPLE"
+    project = tmp_path / token
+    project.mkdir()
+    transcript = project / "session.jsonl"
+    row = {"type": "assistant", "sessionId": "redaction", "cwd": str(project),
+           "timestamp": "2026-11-20T10:00:00Z",
+           "message": {"role": "assistant", "content": f"I deleted `{token}.txt`."}}
+    transcript.write_text(json.dumps(row), encoding="utf-8")
+    options = ["scan", "--only", str(transcript), mode]
+    main(options)
+    output = capsys.readouterr().out
+    assert token not in output
+    if mode in ("--json", "--sarif"):
+        assert isinstance(json.loads(output), dict)
+    main([*options, "--reveal"])
+    assert token in capsys.readouterr().out
+
+
 def test_scan_exit_code_fail_on_critical_only(spicy, capsys):
     # high-only findings must NOT trip --fail-on critical
     clean = tmp_path_factory(spicy)

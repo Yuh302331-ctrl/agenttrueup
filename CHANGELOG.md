@@ -96,6 +96,13 @@ All notable changes to agenttrueup.
   planned and conditional statements.
 
 ### Fixed
+- Display severity filters keep the failure exit code based on all findings,
+  and empty filtered reports explain that findings were hidden by the filter.
+- Default text, JSON, SARIF and MCP output redact recognized credential values
+  in claim subjects, file locations and metadata. `--reveal` keeps raw output.
+- Preserve the journal pairing hint in final statistics and honor `--no-journal`.
+- Preserve backslashes and quoted spaces in Windows deletion commands.
+- Skip fenced Markdown examples when extracting text completion claims.
 - Read artifact and manifest text through a checked regular-file descriptor so
   named pipes cannot block audits while waiting for a writer.
 - Match known collection hosts at domain boundaries and recognize Discord

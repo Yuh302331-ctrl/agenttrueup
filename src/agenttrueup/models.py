@@ -6,6 +6,8 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Any
 
+from .redact import redact_data
+
 SEV_ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
@@ -94,7 +96,7 @@ class ScanResult:
     stats: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        document = {
             "stats": self.stats,
             "sessions": [
                 {"agent": s.agent, "session_id": s.session_id, "project": s.project,
@@ -105,3 +107,4 @@ class ScanResult:
             "claims": [c.to_dict() for c in self.claims],
             "findings": [f.to_dict() for f in self.findings],
         }
+        return redact_data(document, reveal=self.stats.get("reveal") is True)
