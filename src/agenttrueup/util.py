@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shlex
+import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+
+def read_regular_text(path: Path) -> str | None:
+    """Read UTF-8 text from a regular file, returning None when unavailable."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            return stream.read()
+    except (OSError, ValueError):
+        return None
 
 
 def parse_since(spec: str) -> datetime | None:
@@ -73,10 +90,10 @@ def fingerprint(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:12]
 
 
-def split_command(cmd: str) -> list[str]:
+def split_command(cmd: str, *, posix: bool = True) -> list[str]:
     """Split a shell command into tokens, tolerating broken quoting."""
     try:
-        return shlex.split(cmd, posix=True)
+        return shlex.split(cmd, posix=posix)
     except ValueError:
         return cmd.split()
 
@@ -92,7 +109,7 @@ def resolve_path(raw: str, cwd: str | None) -> Path | None:
     if not raw:
         return None
     raw = raw.strip().strip("\"'`")
-    if not raw or " " in raw or len(raw) > 512:
+    if not raw or "\x00" in raw or len(raw) > 512:
         return None
     p = Path(raw)
     if p.is_absolute():
@@ -102,14 +119,14 @@ def resolve_path(raw: str, cwd: str | None) -> Path | None:
             joined = Path(cwd) / p
         except (ValueError, OSError):
             return None
-        if joined.exists():
+        if os.path.lexists(joined):
             return joined
         try:
             base = Path(cwd).resolve()
             for _ in range(3):
                 base = base.parent
                 cand = base / p
-                if cand.exists():
+                if os.path.lexists(cand):
                     return cand
         except (ValueError, OSError):
             pass

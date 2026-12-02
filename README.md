@@ -247,6 +247,8 @@ CI runs the suite on Ubuntu / macOS / Windows × Python 3.11–3.13
 
 ## 中文简介
 
+中文完成说明也可进入核账，例如“已删除 `计划.txt`”“我创建了 `notes.md`”“已将 `draft.txt` 删除”。当前识别带引号的文件路径和常见的完成句式。否定、计划和条件句有独立的回归检查，其他表达仍可能漏检。
+
 **agenttrueup（命令名 `trueup`）**：AI 编码智能体的“对账”工具。Agent 收工后，
 它把 Agent *说*做过的事与文件系统 / git / 依赖清单里 *实际*发生的事逐条核对。
 

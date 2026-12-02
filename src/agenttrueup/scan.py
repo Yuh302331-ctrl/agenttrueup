@@ -182,6 +182,7 @@ def scan(paths: list[str] | None = None, agents: list[str] | None = None,
         for problem in journalset.problems:
             warnings.append(f"redhand journal: {problem}")
 
+    manifest_cache: dict[str, tuple[Path, ...]] = {}
     for s in sessions:
         if s.project:
             projects.append(s.project)
@@ -193,7 +194,8 @@ def scan(paths: list[str] | None = None, agents: list[str] | None = None,
                 reconcile_claims(s, cl, findings, js_for_session)
         # Check disk for claims the journal did not resolve. Running both checks
         # can produce a failure for a confirmed deletion followed by recreation.
-        findings.extend(verify_claims(s, [c for c in cl if c.status == "unverifiable"]))
+        findings.extend(verify_claims(s, [c for c in cl if c.status == "unverifiable"],
+                                      manifest_cache=manifest_cache))
         findings.extend(extract.security_findings_for_session(s))
         findings.extend(residue_findings(s))
     if include_local_settings:
@@ -218,10 +220,9 @@ def scan(paths: list[str] | None = None, agents: list[str] | None = None,
     by_agent: dict[str, int] = {}
     for s in sessions:
         by_agent[s.agent] = by_agent.get(s.agent, 0) + 1
-    result.stats["hint_pair_with_redhand"] = (
-        len(journalset.sources) == 0 and len(claims) >= 5)
-
     result.stats = {
+        "hint_pair_with_redhand": (
+            use_journal_sources and len(journalset.sources) == 0 and len(claims) >= 5),
         "journals_found": len(journalset.sources),
         "findings_total": sum(by_sev.values()),
         "stores_found": (len(present) if not only_paths

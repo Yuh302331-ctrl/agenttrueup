@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC = REPO_ROOT / "src"
 EXAMPLES = REPO_ROOT / "examples"
@@ -94,7 +96,37 @@ def test_mcp_error_paths():
     assert err1["error"]["code"] == -32601
     err2 = next(m for m in msgs if m.get("id") == 2)
     assert err2["error"]["code"] == -32602
-    assert len(msgs) == 2  # garbage line ignored, no crash
+    assert msgs[-1]["error"]["code"] == -32700
+    assert len(msgs) == 3
+
+
+@pytest.mark.parametrize("message", [None, [], 42, "hello", {},
+                                    {"jsonrpc": "2.0", "id": 1, "method": None}])
+def test_invalid_request_does_not_stop_server(message):
+    out = FakeStdout()
+    serve(FakeStdin([json.dumps(message), _rpc(9, "ping")]), out)
+    assert out.messages[0]["error"]["code"] == -32600
+    assert out.messages[-1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
+
+
+@pytest.mark.parametrize("arguments", [[], "all", {"paths": "notes.jsonl"},
+                                       {"agents": [1]}, {"only_paths": "false"},
+                                       {"since": 12}, {"fail_on": "urgent"}])
+def test_invalid_scan_arguments_are_rejected_before_scanning(arguments, monkeypatch):
+    def unexpected_scan(**_kwargs):
+        raise AssertionError("invalid arguments must not start a scan")
+
+    monkeypatch.setattr("agenttrueup.mcp.run_scan", unexpected_scan)
+    out = FakeStdout()
+    serve(FakeStdin([_rpc(1, "tools/call", {"name": "trueup_scan", "arguments": arguments})]), out)
+    assert out.messages[0]["error"]["code"] == -32602
+
+
+def test_unknown_tool_notification_has_no_response():
+    out = FakeStdout()
+    request = {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "unknown"}}
+    serve(FakeStdin([json.dumps(request), _rpc(2, "ping")]), out)
+    assert out.messages == [{"jsonrpc": "2.0", "id": 2, "result": {}}]
 
 
 def test_mcp_subprocess_end_to_end():

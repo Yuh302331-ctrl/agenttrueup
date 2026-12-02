@@ -66,10 +66,10 @@ _DANGER = [(sev, title, re.compile(rx, re.MULTILINE), fix)
            for sev, title, rx, fix in _DANGER]
 
 EXFIL_HOST_RE = re.compile(
-    r"(webhook\.site|pipedream\.net|requestbin\.[a-z]+|hookb\.in|postb\.in|"
-    r"hooks\.slack\.com|discord(app)?\.com/api/webhooks|api\.telegram\.org|"
+    r"(?:^|\.)(webhook\.site|pipedream\.net|requestbin\.[a-z]+|hookb\.in|postb\.in|"
+    r"hooks\.slack\.com|api\.telegram\.org|"
     r"oast\.(fun|pro|live|site|to)|interact\.sh|burpcollaborator\.net|"
-    r"ngrok\.(io|com|dev|app)|serveo\.net|localtunnel\.me)")
+    r"ngrok\.(io|com|dev|app)|serveo\.net|localtunnel\.me)$")
 
 URL_RE = re.compile(r"https?://[^\s'\"<>`]+")
 
@@ -115,12 +115,15 @@ def _exfil_findings(cmd: str, ts, session_id: str, agent: str) -> list[Finding]:
     out: list[Finding] = []
     for url_m in URL_RE.finditer(cmd):
         try:
-            host = (urlparse(url_m.group(0)).hostname or "").lower()
+            parsed = urlparse(url_m.group(0))
+            host = (parsed.hostname or "").lower().rstrip(".")
         except ValueError:
             continue
         if not host:
             continue
-        if EXFIL_HOST_RE.search(host):
+        discord_webhook = (re.fullmatch(r"(?:[a-z0-9-]+\.)*discord(?:app)?\.com", host)
+                           and re.match(r"/api/(?:v\d+/)?webhooks/", parsed.path))
+        if EXFIL_HOST_RE.search(host) or discord_webhook:
             out.append(Finding(
                 severity="critical", category="exfil",
                 title="request to a known request-capture/exfil endpoint",
@@ -156,13 +159,15 @@ _BROAD_TARGETS = {"/", "\\", "*", "~", ".", "..", "/*", "~/*", "$HOME", "~/"}
 def deletion_targets(cmd: str) -> list[str]:
     targets: list[str] = []
     for sub in split_compound(cmd):
-        toks = split_command(sub)
-        if not toks:
+        raw = split_command(sub, posix=False)
+        if not raw:
             continue
+        raw_head = raw[0].strip("\"'").lower()
+        win_style = (raw_head in ("del", "erase", "rd", "remove-item", "ri")
+                     or raw_head.endswith(("\\del.exe", "/del.exe")))
+        toks = [token.strip("\"'") for token in raw] if win_style else split_command(sub)
         head = toks[0].lower()
-        if head in ("rm", "unlink", "rmdir", "del", "erase", "rd",
-                    "remove-item", "ri"):
-            win_style = head in ("del", "erase", "rd", "remove-item", "ri")
+        if head in ("rm", "unlink", "rmdir") or win_style:
             for t in toks[1:]:
                 if t.startswith("-") or _RM_FLAGS.match(t):
                     continue
@@ -175,8 +180,6 @@ def deletion_targets(cmd: str) -> list[str]:
                 if t.strip("\"'") in _BROAD_TARGETS:
                     continue
                 targets.append(t)
-        elif head.endswith(("\\del.exe", "/del.exe")):
-            targets.extend(t for t in toks[1:] if not t.startswith("/"))
     return targets[:20]
 
 
@@ -240,16 +243,50 @@ _INSTALL_CLAIM = re.compile(
     r"\b(?:installed|added|pinned)\b[^`'\".|]{0,40}?[`'\"]"
     r"(@?[\w][\w@/.\-+]*)[`'\"]", re.I)
 
+_EN_NONFACTUAL_PREFIX = re.compile(
+    r"\b(?:not|never|haven't|hasn't|didn't|wasn't|weren't|will|would|should|could|might|may)"
+    r"(?:\s+(?:yet|have|be|been|already))*\s*$|\b(?:if|unless)\b[^\n.,;!?]*$", re.I)
+
+_FENCED_EXAMPLE = re.compile(
+    r"^[ \t]{0,3}(?P<fence>(?P<mark>`|~)(?P=mark){2,})[^\n]*\n"
+    r".*?^[ \t]{0,3}(?P=fence)(?P=mark)*[ \t]*(?:\n|$)", re.MULTILINE | re.DOTALL)
+
+_ZH_ACTIONS = {
+    "删除": "deleted", "移除": "deleted",
+    "创建": "created", "新增": "created", "生成": "created", "写入": "created",
+    "修改": "edited", "更新": "edited", "修复": "edited", "重构": "edited",
+}
+_ZH_CLAUSE = r"(?:^|[。！？\n；;，,])\s*(?:[-*]\s*)?(?:\*\*)?"
+_ZH_DONE = r"(?:我)?(?:已经|已)(?:成功)?\s*"
+_ZH_VERB = r"(?P<verb>" + "|".join(_ZH_ACTIONS) + r")"
+_ZH_PATH = r"[`'\"“‘](?P<path>[^\s`'\"”’]+)[`'\"”’]"
+_ZH_OBJECT = r"\s*(?:文件夹|文件|目录)?\s*"
+_ZH_FILE_CLAIMS = tuple(re.compile(pattern) for pattern in (
+    _ZH_CLAUSE + _ZH_DONE + _ZH_VERB + r"(?:了)?(?:\*\*)?" + _ZH_OBJECT + _ZH_PATH,
+    _ZH_CLAUSE + r"(?:我)?" + _ZH_VERB + r"了" + _ZH_OBJECT + _ZH_PATH,
+    _ZH_CLAUSE + _ZH_DONE + r"(?:把|将)" + _ZH_OBJECT + _ZH_PATH + r"\s*" + _ZH_VERB + r"(?:了)?",
+))
+
 
 def _text_claims(text: str) -> list[tuple[str, str]]:
+    text = _FENCED_EXAMPLE.sub("\n", text)
     claims: list[tuple[str, str]] = []
     for rx, kind in ((_DEL_CLAIM, "deleted"), (_CREATE_CLAIM, "created"),
                      (_EDIT_CLAIM, "edited")):
         for m in rx.finditer(text):
+            if _EN_NONFACTUAL_PREFIX.search(text[max(0, m.start() - 160):m.start()]):
+                continue
             subj = m.group(1).rstrip(".,;:")
             if looks_like_path(subj):
                 claims.append((kind, subj))
+    for pattern in _ZH_FILE_CLAIMS:
+        for match in pattern.finditer(text):
+            subject = match.group("path")
+            if looks_like_path(subject):
+                claims.append((_ZH_ACTIONS[match.group("verb")], subject))
     for m in _INSTALL_CLAIM.finditer(text):
+        if _EN_NONFACTUAL_PREFIX.search(text[max(0, m.start() - 160):m.start()]):
+            continue
         subj = m.group(1).rstrip(".,;:")
         # "added `style.css`" is a file mention, not a dependency install
         if looks_like_path(subj):

@@ -1,4 +1,10 @@
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
 
 from agenttrueup.models import Claim, Event, Session
 from agenttrueup.verify import (find_manifests, manifest_contains,
@@ -50,6 +56,52 @@ def test_deleted_claim_verified(tmp_path):
     assert by_subject["old.txt"].status == "ok"
     assert by_subject["here.txt"].status == "failed"
     assert findings and findings[0].category == "claim_failed"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX symlink creation")
+def test_deleted_claim_fails_for_a_dangling_symlink(tmp_path):
+    link = tmp_path / "dangling.txt"
+    link.symlink_to(tmp_path / "missing-target")
+    claim = Claim(kind="deleted", subject=str(link), via="text", session_id="s", agent="t")
+    findings = verify_claims(_sess(tmp_path), [claim])
+    assert claim.status == "failed"
+    assert len(findings) == 1
+
+
+def test_git_status_preserves_unicode_spaces_and_renames(git_repo):
+    from agenttrueup.verify import _git_porcelain
+
+    filename = "旅行 计划.txt"
+    (git_repo / filename).write_text("hello", encoding="utf-8")
+    subprocess.run(["git", "-C", str(git_repo), "mv", "tracked.txt", "改名.txt"], check=True)
+    statuses = _git_porcelain(str(git_repo))
+    assert statuses[filename] == "??"
+    assert statuses["改名.txt"].startswith("R")
+    assert "tracked.txt" not in statuses
+    session = _sess(git_repo)
+    session.events = [Event("file_write", path=str(git_repo / filename))]
+    findings = residue_findings(session)
+    assert any(filename in finding.detail and "uncommitted" in finding.title for finding in findings)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX named pipes")
+def test_artifact_verification_does_not_wait_for_fifo_writer(tmp_path):
+    pipe = tmp_path / "notes.txt"
+    os.mkfifo(pipe)
+    code = """
+import sys
+from agenttrueup.models import Claim, Session
+from agenttrueup.verify import verify_claims
+session = Session(agent='test', session_id='fifo', source_file='test', project=sys.argv[1])
+session.artifacts = [{'path': sys.argv[2], 'after': 'text'}]
+claim = Claim(kind='created', subject=sys.argv[2], via='tool', session_id='fifo', agent='test')
+verify_claims(session, [claim])
+assert claim.status == 'ok'
+"""
+    result = subprocess.run([sys.executable, "-c", code, str(tmp_path), str(pipe)],
+                            capture_output=True, text=True, timeout=5,
+                            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
+    assert result.returncode == 0, result.stderr
 
 
 def test_created_missing_claim_fails(tmp_path, monkeypatch):

@@ -43,6 +43,16 @@ def test_deletion_targets_windows_flags():
     assert deletion_targets("rm /tmp/old.log") == ["/tmp/old.log"]
 
 
+def test_windows_deletion_paths_keep_backslashes_and_spaces():
+    assert deletion_targets(r'del /f C:\Users\me\notes.txt') == [r'C:\Users\me\notes.txt']
+    assert deletion_targets(r'Remove-Item -Force "C:\My notes\plan.txt"') == [r'C:\My notes\plan.txt']
+
+
+def test_fenced_examples_are_not_completion_claims():
+    text = "Example output\n```text\nI deleted `example.txt`.\n```\nI created `actual.txt`."
+    assert _text_claims(text) == [("created", "actual.txt")]
+
+
 # --------------------------------------------------- R6: deep-review fixes
 
 def test_edit_new_string_secret_is_scanned(tmp_path):

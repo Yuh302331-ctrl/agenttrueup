@@ -127,7 +127,8 @@ def _cmd_scan(args) -> int:
 
     if args.fail_on == "never":
         return 0
-    bad = [f for f in res.findings if sev_at_least(f.severity, args.fail_on)]
+    bad = any(count > 0 and sev_at_least(severity, args.fail_on)
+              for severity, count in res.stats["findings_by_severity"].items())
     return 1 if bad else 0
 
 

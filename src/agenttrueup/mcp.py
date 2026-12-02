@@ -14,6 +14,7 @@ import sys
 
 from . import __version__
 from .models import sev_at_least
+from .redact import redact_data
 from .scan import scan as run_scan
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -62,13 +63,23 @@ TOOLS = [
 
 
 def _tool_scan(args: dict) -> tuple[str, bool]:
+    for key in ("paths", "agents"):
+        value = args.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ValueError(f"{key} must be an array of strings")
+    if "only_paths" in args and not isinstance(args["only_paths"], bool):
+        raise ValueError("only_paths must be a boolean")
+    if "since" in args and not isinstance(args["since"], str):
+        raise ValueError("since must be a string")
+    if args.get("fail_on", "never") not in ("critical", "high", "medium", "low", "info", "never"):
+        raise ValueError("fail_on must be a supported severity or never")
     res = run_scan(
-        paths=[str(p) for p in (args.get("paths") or [])],
-        agents=[str(a) for a in (args.get("agents") or [])],
-        since=str(args.get("since") or ""),
+        paths=args.get("paths", []),
+        agents=args.get("agents", []),
+        since=args.get("since", ""),
         reveal=False,
         verbose=False,
-        only_paths=bool(args.get("only_paths")),
+        only_paths=args.get("only_paths", False),
     )
     doc = {
         "summary": {
@@ -88,21 +99,31 @@ def _tool_scan(args: dict) -> tuple[str, bool]:
     fail_on = str(args.get("fail_on") or "never").lower()
     bad = fail_on != "never" and any(
         sev_at_least(f.severity, fail_on) for f in res.findings)
-    return json.dumps(doc, ensure_ascii=False, indent=2), bool(bad)
+    return json.dumps(redact_data(doc), ensure_ascii=False, indent=2), bool(bad)
 
 
 def _tool_doctor(_args: dict) -> tuple[str, bool]:
     from .stores import candidate_stores
     doc = {"version": __version__,
            "stores": [s.to_dict() for s in candidate_stores()]}
-    return json.dumps(doc, ensure_ascii=False, indent=2), False
+    return json.dumps(redact_data(doc), ensure_ascii=False, indent=2), False
 
 
-def _dispatch(req: dict) -> dict | None:
+def _error(rid, code: int, message: str) -> dict:
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
+
+
+def _dispatch(req) -> dict | None:
+    if (not isinstance(req, dict) or req.get("jsonrpc") != "2.0"
+            or not isinstance(req.get("method"), str)):
+        return _error(None, -32600, "invalid request")
     method = req.get("method")
     rid = req.get("id")
     is_notification = "id" not in req
     try:
+        params = req.get("params", {})
+        if not isinstance(params, dict):
+            raise ValueError("params must be an object")
         if method == "initialize":
             result = {
                 "protocolVersion": PROTOCOL_VERSION,
@@ -116,8 +137,10 @@ def _dispatch(req: dict) -> dict | None:
         elif method == "tools/list":
             result = {"tools": TOOLS}
         elif method == "tools/call":
-            name = (req.get("params") or {}).get("name")
-            args = (req.get("params") or {}).get("arguments") or {}
+            name = params.get("name")
+            args = params.get("arguments", {})
+            if not isinstance(args, dict):
+                raise ValueError("arguments must be an object")
             if name == "trueup_scan":
                 text, bad = _tool_scan(args)
                 result = {"content": [{"type": "text", "text": text}],
@@ -127,25 +150,22 @@ def _dispatch(req: dict) -> dict | None:
                 result = {"content": [{"type": "text", "text": text}],
                           "isError": False}
             else:
-                return {"jsonrpc": "2.0", "id": rid,
-                        "error": {"code": -32602,
-                                  "message": f"unknown tool: {name}"}}
+                raise ValueError(f"unknown tool: {name}")
         elif method == "resources/list":
             result = {"resources": []}
         else:
             if is_notification:
                 return None
-            return {"jsonrpc": "2.0", "id": rid,
-                    "error": {"code": -32601,
-                              "message": f"method not found: {method}"}}
+            return _error(rid, -32601, f"method not found: {method}")
         if is_notification:
             return None
         return {"jsonrpc": "2.0", "id": rid, "result": result}
+    except ValueError as exc:
+        return None if is_notification else _error(rid, -32602, str(exc))
     except Exception as e:  # a failed tool call must not kill the server
         if is_notification:
             return None
-        return {"jsonrpc": "2.0", "id": rid,
-                "error": {"code": -32603, "message": f"internal error: {e}"}}
+        return _error(rid, -32603, f"internal error: {e}")
 
 
 def serve(stdin=None, stdout=None) -> int:
@@ -159,8 +179,9 @@ def serve(stdin=None, stdout=None) -> int:
         try:
             req = json.loads(line)
         except ValueError:
-            continue
-        resp = _dispatch(req)
+            resp = _error(None, -32700, "parse error")
+        else:
+            resp = _dispatch(req)
         if resp is not None:
             stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
             stdout.flush()

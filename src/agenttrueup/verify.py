@@ -8,11 +8,10 @@ import os
 import re
 import shutil
 import subprocess
-from functools import lru_cache
 from pathlib import Path
 
 from .models import Claim, Finding, Session
-from .util import resolve_path
+from .util import read_regular_text, resolve_path
 
 SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "dist",
              "build", ".next", ".tox", ".mypy_cache", ".pytest_cache"}
@@ -47,21 +46,25 @@ def _git_porcelain(project: str) -> dict[str, str]:
         return {}
     try:
         proc = subprocess.run(
-            ["git", "-C", project, "status", "--porcelain=v1", "-uall"],
-            capture_output=True, text=True, timeout=15, errors="replace")
+            ["git", "-C", project, "status", "--porcelain=v1", "-z", "-uall"],
+            capture_output=True, text=True, encoding="utf-8", timeout=15, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return {}
     if proc.returncode != 0:
         return {}
     out: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        if len(line) >= 4:
-            out[line[3:].strip().strip('"')] = line[:2]
+    records = iter(proc.stdout.split("\x00"))
+    for record in records:
+        if len(record) < 4:
+            continue
+        status = record[:2]
+        out[record[3:]] = status
+        if "R" in status or "C" in status:
+            next(records, None)  # rename/copy source follows the destination
     return out
 
 
-@lru_cache(maxsize=256)
-def _find_manifests_cached(project: str) -> tuple[Path, ...]:
+def _find_manifests(project: str) -> tuple[Path, ...]:
     root = Path(project)
     if not root.is_dir():
         return ()
@@ -88,22 +91,26 @@ def _find_manifests_cached(project: str) -> tuple[Path, ...]:
     return tuple(out[:MAX_MANIFESTS])
 
 
-def find_manifests(project: str | None) -> list[Path]:
-    """Manifests near a project root (cached per project within a scan)."""
+def find_manifests(project: str | None, *,
+                   cache: dict[str, tuple[Path, ...]] | None = None) -> list[Path]:
+    """Manifests near a project root, optionally sharing a scan-local cache."""
     if not project:
         return []
     try:
         key = str(Path(project).resolve())
     except OSError:
         key = str(project)
-    return list(_find_manifests_cached(key))
+    if cache is None:
+        return list(_find_manifests(key))
+    if key not in cache:
+        cache[key] = _find_manifests(key)
+    return list(cache[key])
 
 
 def manifest_contains(manifest: Path, package: str) -> bool:
     pkg_l = package.lower()
-    try:
-        text = manifest.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    text = read_regular_text(manifest)
+    if text is None:
         return False
     if manifest.name == "package.json":
         try:
@@ -178,8 +185,10 @@ def _is_ephemeral(p: Path | None) -> bool:
     return any(marker in s for marker in TEMP_PATH_MARKERS)
 
 
-def verify_claims(session: Session, claims: list[Claim]) -> list[Finding]:
+def verify_claims(session: Session, claims: list[Claim], *,
+                  manifest_cache: dict[str, tuple[Path, ...]] | None = None) -> list[Finding]:
     findings: list[Finding] = []
+    manifest_cache = {} if manifest_cache is None else manifest_cache
     from .util import parse_ts
     started = parse_ts(session.started)
 
@@ -199,7 +208,7 @@ def verify_claims(session: Session, claims: list[Claim]) -> list[Finding]:
                 c.detail = "path could not be resolved"
                 continue
             ephemeral = _is_ephemeral(p)
-            if p.exists():
+            if os.path.lexists(p):
                 c.status = "failed"
                 c.detail = (f"claimed deleted but still exists: {p}"
                             + (" (temporary path — usually harmless)" if ephemeral else ""))
@@ -220,7 +229,7 @@ def verify_claims(session: Session, claims: list[Claim]) -> list[Finding]:
                 c.status = "unverifiable"
                 c.detail = "path could not be resolved"
                 continue
-            if not p.exists():
+            if not os.path.lexists(p):
                 if _is_ephemeral(p):
                     c.status = "ok"
                     c.detail = "temporary/scratch path, expected to disappear"
@@ -241,10 +250,7 @@ def verify_claims(session: Session, claims: list[Claim]) -> list[Finding]:
                    or artifact_by_path.get(os.path.normcase(str(p))))
             if art is not None and (isinstance(art.get("after"), str)
                                     or isinstance(art.get("must_contain"), str)):
-                try:
-                    current = p.read_text(encoding="utf-8", errors="replace")
-                except (OSError, ValueError):
-                    current = None
+                current = read_regular_text(p)
                 if current is not None:
                     after = art.get("after")
                     if isinstance(after, str):
@@ -290,7 +296,7 @@ def verify_claims(session: Session, claims: list[Claim]) -> list[Finding]:
             if not pkg:
                 pkg = eco
                 eco = ""
-            manifests = find_manifests(session.project)
+            manifests = find_manifests(session.project, cache=manifest_cache)
             if not manifests:
                 c.status = "unverifiable"
                 c.detail = "no dependency manifest found near the session project"
@@ -338,12 +344,12 @@ def residue_findings(session: Session) -> list[Finding]:
     missing: list[str] = []
     for w in written:
         p = resolve_path(w, project)
-        if p is None or not p.exists():
+        if p is None or not os.path.lexists(p):
             missing.append(w)
             continue
         if porcelain:
             try:
-                rel = str(p.relative_to(Path(project))).replace("\\", "/")
+                rel = Path(os.path.abspath(p)).relative_to(Path(os.path.abspath(project))).as_posix()
             except ValueError:
                 rel = str(p)
             st = porcelain.get(rel)
@@ -395,9 +401,12 @@ def settings_leak_findings(claude_root: Path | None,
     for p in candidates:
         if not p.is_file():
             continue
+        text = read_regular_text(p)
+        if text is None:
+            continue
         try:
-            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        except (ValueError, OSError):
+            data = json.loads(text)
+        except ValueError:
             continue
         flat: list[str] = []
 

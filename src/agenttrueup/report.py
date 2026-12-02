@@ -7,6 +7,7 @@ import re
 import sys
 
 from .models import SEV_ORDER, ScanResult
+from .redact import redact, redact_data
 from .util import now_iso
 
 BANNER = "trueup — trust, but reconcile"
@@ -82,6 +83,8 @@ def render_text(res: ScanResult, st: Style) -> str:
                     out.append(f"        | {ln[:200]}")
             if f.fix:
                 out.append(st.green(f"        → {f.fix}"))
+    elif s.get("findings_total", sum(counts.values())) > 0:
+        out.append(st.yellow("FINDINGS (0 shown) — all findings are below the display threshold"))
     else:
         out.append(st.green("FINDINGS (0)  — nothing alarming found"))
 
@@ -118,7 +121,7 @@ def render_text(res: ScanResult, st: Style) -> str:
             "from disk-state to the recorded event stream."))
     out.append(st.dim("exit code reflects --fail-on (default: high). "
                       "outputs: --json, --sarif. see --reveal for raw secrets."))
-    return "\n".join(out)
+    return redact("\n".join(out), reveal=s.get("reveal") is True)
 
 
 def render_json(res: ScanResult) -> str:
@@ -177,7 +180,8 @@ def render_sarif(res: ScanResult) -> str:
             "results": results,
         }],
     }
-    return json.dumps(doc, indent=2, ensure_ascii=False)
+    return json.dumps(redact_data(doc, reveal=res.stats.get("reveal") is True),
+                      indent=2, ensure_ascii=False)
 
 
 def enable_windows_vt() -> None:

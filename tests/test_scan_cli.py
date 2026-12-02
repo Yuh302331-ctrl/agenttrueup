@@ -22,6 +22,29 @@ def test_scan_finds_exfil_and_claims(claude_store):
     assert res.stats["sessions"] >= 1
 
 
+def test_repeat_scan_sees_new_dependency_manifests(claude_store):
+    options = dict(paths=[str(claude_store["root"])], only_paths=True,
+                   include_local_settings=False)
+    first = scan(**options)
+    assert next(c for c in first.claims if c.kind == "installed").status == "unverifiable"
+    (claude_store["proj"] / "package.json").write_text(
+        json.dumps({"dependencies": {"left-pad": "1.0"}}), encoding="utf-8")
+    second = scan(**options)
+    assert next(c for c in second.claims if c.kind == "installed").status == "ok"
+
+
+def test_pairing_hint_survives_stats_and_honors_no_journal(tmp_path):
+    transcript = tmp_path / "many.jsonl"
+    row = {"type": "assistant", "sessionId": "many", "cwd": str(tmp_path),
+           "timestamp": "2026-11-20T10:00:00Z",
+           "message": {"role": "assistant", "content": "\n".join(
+               f"I created `notes-{index}.txt`." for index in range(5))}}
+    transcript.write_text(json.dumps(row), encoding="utf-8")
+    options = dict(paths=[str(transcript)], only_paths=True, include_local_settings=False)
+    assert scan(**options).stats["hint_pair_with_redhand"] is True
+    assert scan(**options, use_journal_sources=False).stats["hint_pair_with_redhand"] is False
+
+
 def test_scan_codex_danger_and_secret(codex_store):
     res = scan(paths=[str(codex_store["file"].parent)], only_paths=True)
     titles = {f.title for f in res.findings}

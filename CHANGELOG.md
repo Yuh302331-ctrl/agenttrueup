@@ -90,7 +90,38 @@ All notable changes to agenttrueup.
 
 ## Unreleased
 
+### Added
+- Extract common Chinese completed file claims, including quoted paths,
+  Markdown bullets and 把/将 constructions. Regression cases cover negative,
+  planned and conditional statements.
+
 ### Fixed
+- Display severity filters keep the failure exit code based on all findings,
+  and empty filtered reports explain that findings were hidden by the filter.
+- Default text, JSON, SARIF and MCP output redact recognized credential values
+  in claim subjects, file locations and metadata. `--reveal` keeps raw output.
+- Preserve the journal pairing hint in final statistics and honor `--no-journal`.
+- Preserve backslashes and quoted spaces in Windows deletion commands.
+- Skip fenced Markdown examples when extracting text completion claims.
+- Read artifact and manifest text through a checked regular-file descriptor so
+  named pipes cannot block audits while waiting for a writer.
+- Match known collection hosts at domain boundaries and recognize Discord
+  webhook paths separately from hostnames.
+- Preserve Unicode filenames, spaces and rename destinations when reading
+  Git's NUL-delimited status output. Resolve explicit tool paths with spaces.
+- Treat dangling symlinks as existing directory entries during file checks.
+- Exclude common English negations, future statements and conditions from
+  text completion claims.
+- Scope dependency-manifest caching to one scan so a persistent MCP server
+  discovers manifests created between requests.
+- Return parse, request and parameter errors for malformed MCP input while
+  keeping the stdio server available for later requests.
+- Validate scan argument types before starting filesystem discovery and keep
+  notifications free of responses, including unknown tools.
+- Prefer the nearest watched root when nested projects have their own journals.
+- Accept an explicit `.whodunit` directory as documented by `--journal`.
+- Encode SQLite file URIs with `Path.as_uri()` so literal percent escapes,
+  spaces and Unicode in directory names resolve to the correct database.
 - Match redhand events from the session start through the claim's polling grace
   period. Check disk when journal evidence is unavailable. Report confirmed
   deletions followed by recreation as residue.

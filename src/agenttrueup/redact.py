@@ -126,3 +126,16 @@ def redact(text: str, reveal: bool = False) -> str:
 
 def describe_hit(hit: SecretHit) -> str:
     return f"{hit.kind} (sha256:{hit.fingerprint})"
+
+
+def redact_data(value: Any, *, reveal: bool = False) -> Any:
+    """Redact strings throughout JSON-compatible mappings and lists."""
+    if reveal:
+        return value
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {redact_data(key): redact_data(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_data(item) for item in value]
+    return value

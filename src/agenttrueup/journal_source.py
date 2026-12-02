@@ -46,6 +46,7 @@ class JournalSource:
 
     def __post_init__(self) -> None:
         self.root = os.path.abspath(self.root)
+        self.db_path = os.path.abspath(self.db_path)
 
     # ------------------------------------------------------------- paths
 
@@ -65,7 +66,7 @@ class JournalSource:
     # ------------------------------------------------------------- queries
 
     def _connect(self) -> sqlite3.Connection:
-        uri = "file:" + self.db_path.replace("?", "%3f").replace("#", "%23") + "?mode=ro"
+        uri = Path(self.db_path).as_uri() + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=5.0)
         conn.row_factory = sqlite3.Row
         return conn
@@ -122,10 +123,8 @@ class JournalSet:
     problems: List[str] = field(default_factory=list)
 
     def for_abs_path(self, abs_path: str) -> Optional[JournalSource]:
-        for s in self.sources:
-            if s.rel_for(abs_path) is not None:
-                return s
-        return None
+        matches = [source for source in self.sources if source.rel_for(abs_path) is not None]
+        return max(matches, key=lambda source: len(Path(source.root).parts), default=None)
 
 
 def discover_journals(projects: List[str],
@@ -166,6 +165,8 @@ def discover_journals(projects: List[str],
         p = Path(extra).expanduser()
         if p.is_file() and p.name == JOURNAL_NAME:
             try_db(str(p))
+        elif p.is_dir() and p.name == STATE_DIR:
+            try_db(str(p / JOURNAL_NAME), root_hint=str(p.parent))
         elif p.is_dir():
             try_db(str(p / STATE_DIR / JOURNAL_NAME), root_hint=str(p))
         else:
